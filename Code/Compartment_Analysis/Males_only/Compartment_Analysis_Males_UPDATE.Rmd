@@ -1,0 +1,982 @@
+---
+title: "Compartment_Analysis_Males"
+author: "Jaime Knoch"
+date: "07/02/2022"
+output: pdf_document
+---
+```{r, installing packages, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning=FALSE, results=FALSE)
+install.packages("BiocManager")
+  BiocManager::install(c("GO.db","impute","preprocessCore"))
+```
+
+```{r, setup, include=TRUE}
+knitr::opts_chunk$set(echo=FALSE, warning=FALSE, results=FALSE,message=FALSE)
+
+library(dplyr)
+library(tidyverse)
+library(cluster)
+library(WGCNA)
+library(igraph)
+library(data.table)
+#library(DescTools)
+library(ggplot2)
+library(RColorBrewer)
+library(patchwork)
+options(stringsAsFactors = FALSE)
+#options(scipen = 666)
+#set.seed(12345)
+
+# ----------------------------------------------------------------------------------
+# step 1: define variables
+# repeat for T1 (control vs. 1 wk), T2 (control vs. 2 wk), T3 (control vs. 3 wk),T4 (control vs 4 wk), T5 (control vs 5 wk), T6 (1 wk vs 2 wk) etc.
+# ----------------------------------------------------------------------------------
+wd<-"~/Desktop/Data/Thomas Data/R Data/Sexes/Males"
+setwd(wd)
+
+perm1 <- c('A')
+perm2 <- c('B')
+type <- c('regional')
+CRSDuration <- c('Cntrl','wk1','wk2','wk3','wk4','wk5')
+gaba <- c("ZPv", "Zvip", "ZSst", "ZGad67")
+syn <- c("ZGphn", "ZPsd95", "ZVGlut", "ZSyn1")
+astro <- c("ZGlt1", "ZGfap", "ZGs")
+markers <- c("ZPv", "Zvip", "ZSst", "ZGad67", "ZGphn", "ZPsd95", "ZVGlut", "ZSyn1","ZGlt1", "ZGfap", "ZGs")
+nMarkers <- 11
+#thresholds=seq(0.0, 1, by=0.01) ## We don't need density thresholds here with so few nodes
+#nthresh = length(thresholds)
+nmeas = 6  ## Number of stress groups: Cntrl, 1 wk, 2 wk, 3 wk, 4 wk, 5 wk
+
+```
+
+Define the groups and load module data:
+```{r, define-data, include=TRUE}
+knitr::opts_chunk$set(echo = TRUE, warning=FALSE, results=FALSE)
+
+##Define Data (from Amy's script "test-covariance-regional-properties")
+# ----------------------------------------------------------------------------------
+# step 2: set up environment
+# ----------------------------------------------------------------------------------
+data.m <- read.csv("Thomas_CRS_Z-score_male.csv", stringsAsFactors = FALSE)
+data.m$CRSDuration <- factor(data.m$CRSDuration,levels=c('Cntrl','wk1','wk2','wk3','wk4','wk5'))
+
+```
+
+Hierarchical clustering of nodes and then cutting into modules using Dynamic Tree Cutting of dendrographs:
+```{r, hclust, include=TRUE}
+knitr::opts_chunk$set(echo = TRUE, warning=FALSE, results=FALSE)
+
+##Hierarchical Clustering Using hclust (from Dwight's script "Observed Modules-Thomas CRS")
+# ----------------------------------------------------------------------------------
+# step 3: hierarchical clustering
+# ----------------------------------------------------------------------------------
+## Subset trait data from measured data
+rownames(data.m) <- data.m$`ID`
+traitdata <- data.m[,c(1:2)]
+
+## Subset data by CRS Duration group
+data_con <- data.m[data.m$CRSDuration=="Cntrl",3:13]
+data_wk1 <- data.m[data.m$CRSDuration=="wk1",3:13]
+data_wk2 <- data.m[data.m$CRSDuration=="wk2",3:13]
+data_wk3 <- data.m[data.m$CRSDuration=="wk3",3:13]
+data_wk4 <- data.m[data.m$CRSDuration=="wk4",3:13]
+data_wk5 <- data.m[data.m$CRSDuration=="wk5",3:13]
+
+grouplist <- c("data_con", "data_wk1", "data_wk2", "data_wk3", "data_wk4", "data_wk5")
+
+#1. Generate dissimilarity matrix
+#2. Hierarchical clustering
+
+for(i in grouplist){
+  prefix <- substr(i, 6, nchar(i))
+  workingData <- get(i)
+  simMat <- cor(workingData) ## Generate similarity matrix (correlation matrix)
+  simMat[simMat<0] <- 0
+  DissimMat <- 1-simMat
+  DissimMat <- as.dist(DissimMat)
+  
+  assign(paste0("Males_dissim_", prefix), 1-simMat)
+  assign(paste0("Males_dendro_", prefix), hclust(DissimMat))
+}
+
+dendrolist <- c("Males_dendro_con", "Males_dendro_wk1", "Males_dendro_wk2", "Males_dendro_wk3", "Males_dendro_wk4", "Males_dendro_wk5")
+dissimlist <- c("Males_dissim_con", "Males_dissim_wk1", "Males_dissim_wk2", "Males_dissim_wk3", "Males_dissim_wk4", "Males_dissim_wk5")
+
+#3. cutreeDynamicTree on the hclust object
+#4. Direct cutTree output to: 
+
+## CutTreeDynamic
+for(i in 1:length(dendrolist)){
+  modLabels <- cutreeDynamicTree(get(dendrolist[i]), minModuleSize = 3)
+  modColours <- labels2colors(modLabels)
+  moduleMEs <- moduleEigengenes(get(grouplist[i]), modColours)
+  
+  #Made workingName be identical to dendrolist for simplicity
+  workingName <- dendrolist[i]
+  
+  png(paste0("~/Desktop/Data/Thomas Data/R Data/Sexes/Males/Male Plots/Male Dendrographs/",workingName, "_cutTreeDynamicTree_dendrogram.png"))
+  plotDendroAndColors(get(dendrolist[i])
+,modColours, workingName, dendroLabels=NULL, hang=0.03, addGuide=FALSE, guideHang=0.05, main=paste(workingName,"Dynamic Dendrogram"))
+  dev.off()
+  
+  assign(paste0(workingName, "_", "moduleColours"), modColours)
+  assign(paste0(workingName, "_", "moduleLabels"), modLabels)
+  assign(paste0(workingName, "_", "geneTree"), get(dendrolist[i]))
+  assign(paste0(workingName, "_", "MEs"), moduleMEs)
+  
+  save(list=c(paste0(workingName, "_", "moduleColours"), paste0(workingName, "_", "moduleLabels"), paste0(workingName, "_", "geneTree"), paste0(workingName, "_", "MEs")),file=paste0(workingName, "_Network_construction.rData"))
+  
+  moduleList <- unique(get(paste0(workingName, "_", "moduleColours")))
+  #if(any(moduleList=="grey")){moduleList <- moduleList[!(moduleList =="grey")]} ## we need the grey modules (the markers that don't fit into any modules)
+  
+  workingData <- get(grouplist[i])
+  
+## Controls
+  for (j in 1:length(moduleList)){
+    edgeData <- as.data.frame(matrix(ncol=6, nrow=choose(sum(modColours == moduleList[j]), 2)))
+    colnames(edgeData) <- c("fromNode","toNode","weight","direction", "fromAltName", "toAltName")
+    
+    genePairs <- combn(colnames(workingData[modColours==moduleList[j]]), 2)
+    genePairs <- t(genePairs)
+    
+    edgeData$fromNode <- genePairs[,1]
+    edgeData$fromAltName <- genePairs[,1]
+    edgeData$toNode <- genePairs[,2]
+    edgeData$toAltName <- genePairs[,2]
+    edgeData$direction <- "undirected"
+    
+    for(k in 1:nrow(edgeData)){
+      gene1 <- edgeData$fromNode[k]
+      gene2 <- edgeData$toNode[k]
+      geneCor <- abs(as.numeric(cor(workingData[,gene1], workingData[,gene2])))
+      edgeData$weight[k] <- geneCor
+    }
+    
+    gabaGenes <- c("ZPv", "Zvip", "ZSst", "ZGad67")
+    synGenes <- c("ZGphn", "ZPsd95", "ZVGlut", "ZSyn1")
+    astroGenes <- c("ZGlt1", "ZGfap", "ZGs")
+    
+    nodeData <- as.data.frame(matrix(ncol=2, nrow=sum(modColours == moduleList[j])))
+    colnames(nodeData) <- c("Gene", "GeneType")
+    nodeData$Gene <- colnames(workingData[modColours==moduleList[j]])
+    
+    nodeData$GeneType[nodeData$Gene %in% gabaGenes] <- "GABA"
+    nodeData$GeneType[nodeData$Gene %in% synGenes] <- "Synaptic"
+    nodeData$GeneType[nodeData$Gene %in% astroGenes] <- "Glial"
+    
+    #removed the "Males" right before workingName in the two lines below!
+    write.table(edgeData, file=paste0(workingName,"_",moduleList[j],"_edgeData.txt"), sep="\t", quote=FALSE, row.names = FALSE)
+    write.table(nodeData, file=paste0(workingName,"_",moduleList[j],"_nodeData.txt"), sep="\t", quote=FALSE, row.names = FALSE)
+    
+  }
+}
+
+## Merge edge and node files
+#For some reason it was resetting my working directory? So I saved the string of the working directory as wd and set it again here before doing this loop. It is needed for the list.files() commands.
+setwd(wd)
+weekList <- c("con", "wk1", "wk2", "wk3", "wk4", "wk5")
+for(i in 1:length(weekList)){
+  #I defined exportEdges and exportNodes here to make it easier to export later. I know they have 7 columns because currentEdgeData and currentNodeData have 7 columns
+  exportEdges <- data.frame(matrix(ncol=7, nrow=0))
+  exportNodes <- data.frame(matrix(ncol=7, nrow=0))
+  
+  edgeDataList <- list.files(pattern=weekList[i])
+  edgeDataList <- edgeDataList[grep("edge", edgeDataList)]
+  
+  edgeDataList <- edgeDataList[!grepl("MERGED", edgeDataList)]
+  
+  nodeDataList <- list.files(pattern=weekList[i])
+  nodeDataList <- nodeDataList[grep("node", nodeDataList)]
+  
+  nodeDataList <- nodeDataList[!grepl("MERGED", nodeDataList)]
+  
+  nmodules <- length(edgeDataList)
+  for(j in 1:nmodules){
+    
+    #currentMod <- edgeDataList[j]
+    #The bottom three commands are attempting to take the file name (something like "Males_dendro_con_blue_edgeData.txt") and extract the module and week from it. However, it uses dark magicks, so the functions must be changed. My code is equally janky, but will hopefully report errors a little better. I've just commented out Dwight's code to avoid the knowledge being lost.
+    #currentMod <- sub("^.*?_+.*?_+", "", currentMod)
+    #currentMod <- gsub("_.*", "", currentMod)
+    #currentWeek <- substr(edgeDataList[j], 1, regexpr(currentMod, edgeDataList[j])[1]-2)
+    moduleAllColours<-labels2colors(c(0,1,2,3,4,5,6,7,8,9))
+    whichMod<-c()
+    for (k in 1:length(moduleAllColours)){
+      whichMod[k]<-grepl(moduleAllColours[k],edgeDataList[j])
+    }
+    if (length(which(whichMod))==0){
+      print("There is an error in reading your edgeDataList files. The code is not able to determine the module associated to the file from the reference list in moduleAllColours. Correct this list before proceeding")
+      stop()
+    }
+    if (length(which(whichMod))>1){
+      print("There is an error in reading your edgeDataList files. The code is associating more than one module from the reference list in moduleAllColours to the file. Correct the naming convention of the file or moduleList before proceeding")
+      stop()
+    }
+    if (length(which(whichMod))==1){
+      currentMod<-moduleAllColours[which(whichMod)]
+      #Alex here. If everything is correct, the above code with 'whichMod" should end in this if statement, naming 'currentMod' after the appropriate entry of moduleAllColours.
+    }
+    #Alex here. The code below is the same as the above code but to extract the week, not the module
+    whichWeek<-c()
+    for (k in 1:length(weekList)){
+      #Alex here. I'm searching for _weekList[k] and not just weekList[k] because I don't want "con" to be triggered in files with "construction" in the title. If your files don't have an underscore before the week, you'll have to adjust this.
+      whichWeek[k]<-grepl(paste0("_",weekList[k]),edgeDataList[j])
+    }
+    if (length(which(whichWeek))==0){
+      print("There is an error in reading your edgeDataList files. The code is not able to determine the week (duration of CRS exposure) associated to the file from the reference list in weekList. Correct this list before proceeding")
+      stop()
+    }
+    if (length(which(whichWeek))>1){
+      print("There is an error in reading your edgeDataList files. The code is associating more than one week/timeframe from the reference list in weekList to the file. Correct the naming convention of the file or weekList before proceeding. You might need to remove the underscore in the searching function.")
+      stop()
+    }
+    if (length(which(whichWeek))==1){
+      currentWeek<-weekList[which(whichWeek)]
+      #Alex here. If everything is correct, the above code with 'whichWeek" should end in this if statement, naming 'currentWeek' after the appropriate entry of weekList.
+    }
+    
+    currentEdgeData <- read.table(edgeDataList[j], header=TRUE, sep="\t")
+    currentEdgeData$ModuleColour <- currentMod
+    
+    currentNodeData <- read.table(nodeDataList[j], header=TRUE, sep="\t")
+    currentNodeData$ModuleColour <- currentMod
+    
+    assign(paste0("edge",j, currentWeek), currentEdgeData)
+    assign(paste0("node",j, currentWeek), currentNodeData)
+    
+    #I'm adding to exportEdges here rather than at the end of simplicities sake.
+    exportEdges <- rbind(exportEdges,currentEdgeData)
+    exportNodes <- rbind(exportNodes,currentNodeData)
+  }
+  
+  #The below 4 files were attempting to us the function ls(), but I think they meant to use list.files(), so I corrected it.
+  Edges <- list.files(pattern=weekList[i])
+  Edges <- Edges[grep("edge", Edges)]
+  
+  Nodes <- list.files(pattern=weekList[i])
+  Nodes <- Nodes[grep("node", Nodes)]
+  
+  colnames(exportEdges) <- colnames(currentEdgeData)
+  colnames(exportNodes) <- colnames(currentNodeData)
+  
+  #I made the placeholder tables for exportEdges and exportNodes actually be dataframes with the appropriate column names, assignment according to the first edge object, because they should all be the same. That's done above in their respective loops
+  
+  #exportEdges <- NULL
+  #exportNodes <- NULL
+  
+  #In the below 4 lines, they try to use get(Edges[j]) to read the data from the associated edge files in your working directory, but I think the more appropriate function would be read.table. Also, I think that you could just used the edgeXXXX objects you created in the previous section of the code for this? I've commented out the bottom section of the code and replaced it with assignments above (look for exportEdges and exportNodes) that SHOULD be more generalizable, and also give you the module colours in the final file...
+  #for(j in 1:length(Edges)){
+  #  #exportEdges <- rbind(exportEdges, get(Edges[j]))
+  #  edgeVars[j]<-paste0("edge",j,currentWeek)
+  #  exportEdges <- rbind(exportEdges,paste0("edge",j,currentWeek))
+  #}
+  
+  #for(j in 1:length(Nodes)){
+  #  #exportNodes <- rbind(exportNodes, get(Nodes[j]))
+  #  exportNodes <- rbind(exportNodes,paste0("node",j,currentWeek))
+  #}
+
+write.table(exportEdges, file=paste0("Males_dendro_",currentWeek,"_MERGED_edgeData.txt"), sep="\t", quote=FALSE, row.names = FALSE)
+write.table(exportNodes, file=paste0("Males_dendro_",currentWeek,"_MERGED_nodeData.txt"), sep="\t", quote=FALSE, row.names = FALSE)
+}
+```
+
+Test regional network measures from observed values:
+```{r, obs-values, cache=TRUE}
+knitr::opts_chunk$set(echo = TRUE,eval=FALSE)
+
+## Observed Values (from Amy's script "test-covariance-regional-properties")
+# ----------------------------------------------------------------------------------
+# step 4: record observed values
+# ----------------------------------------------------------------------------------
+setwd(wd)
+CRSDuration_str <- c('con','wk1','wk2','wk3','wk4','wk5')
+
+#Alex here. I've created a loop that will go through all the possible comparisons, starting here because this is where it matters
+compnum <- 0
+for (o1 in 1:((length(CRSDuration))-1)){
+  for (o2 in (o1+1):length(CRSDuration)){
+compnum <- compnum+1
+obs1 <- CRSDuration[o1]
+obs2 <- CRSDuration[o2]
+comp <- c(paste0("T",compnum,"M_",obs1,"_",obs2))
+
+## Define subsets for future t-tests
+ttest <- subset(data.m,data.m$CRSDuration==obs1 | data.m$CRSDuration==obs2)
+
+group1 <- subset(ttest,CRSDuration==obs1)
+group1 <- group1[,-c(1:2)]
+
+group2 <- subset(ttest,CRSDuration==obs2)
+group2 <- group2[,-c(1:2)]
+
+#Alex here. I added the two commands below to create directories for outputs and outputs/comp (which is T1F in this instance) because that is needed to save the files.
+dir.create("outputs",showWarnings = FALSE)
+dir.create(paste0("outputs/",comp),showWarnings = FALSE)
+
+obs_rows = list()
+assign(paste0(CRSDuration_str[o1],".edges"),distinct(read.table(file=paste0("Males_dendro_",CRSDuration_str[o1],"_MERGED_edgeData.txt"), header = TRUE)))
+assign(paste0(CRSDuration_str[o2],".edges"),distinct(read.table(file=paste0("Males_dendro_",CRSDuration_str[o2],"_MERGED_edgeData.txt"), header = TRUE)))
+
+    group1.edges <- eval(as.name(paste0(CRSDuration_str[o1],".edges")))
+    group2.edges <- eval(as.name(paste0(CRSDuration_str[o2],".edges")))
+    group1.edges_g <- graph_from_data_frame(group1.edges,  directed = FALSE, vertices = NULL)
+    group2.edges_g <- graph_from_data_frame(group2.edges, directed = FALSE, vertices = NULL)
+ 
+loop <- unique(c(unique(group1.edges$toNode),unique(group1.edges$fromNode))) ## Since the length of each week's modules won't be the same we need a vector to use for the loop
+
+## Loop to add group information for future analysis
+group.roi<- c()
+
+  for (k in 1:length(loop)){
+    if (loop[k] %in% syn==TRUE)
+    group.roi[k] <- 'syn'
+       else
+    
+    if(loop[k] %in% astro==TRUE)
+    group.roi[k] <- 'astro'
+      else
+    
+    if(loop[k] %in% gaba==TRUE)
+    group.roi[k] <- 'gaba'
+  }
+    
+  for (k in 1:(length(loop))){
+    obs_rows = append(obs_rows, list(
+      ## degree
+      data.frame(condition=obs1, roi=loop[k], roi_group=group.roi[k], measure='degree', value = degree(group1.edges_g)[loop[k]],row.names=loop[k]), 
+      data.frame(condition=obs2, roi=loop[k], roi_group=group.roi[k], measure='degree', value = degree(group2.edges_g)[loop[k]],row.names=loop[k]),
+      ## degree rank
+      data.frame(condition=obs1, roi=loop[k], roi_group=group.roi[k], measure='degree_rank', value = sort(rank(-degree(group1.edges_g), ties.method="first"))[loop[k]],row.names=loop[k]),
+      data.frame(condition=obs2, roi=loop[k],roi_group=group.roi[k], measure='degree_rank', value = sort(rank(-degree(group2.edges_g), ties.method="first"))[loop[k]],row.names=loop[k]),
+      ## hubness (Kleinberg's Centrality Score)
+      data.frame(condition=obs1, roi=loop[k], roi_group=group.roi[k], measure='hub_score', value = hub_score(group1.edges_g)$vector[loop[k]],row.names=loop[k]),
+      data.frame(condition=obs2, roi=loop[k],roi_group=group.roi[k], measure='hub_score', value = hub_score(group2.edges_g)$vector[loop[k]],row.names=loop[k]),
+      ## strength
+      data.frame(condition=obs1, roi=loop[k], roi_group=group.roi[k], measure='strength', value = graph.strength(group1.edges_g,vids=loop[k], weights = group1.edges$weight)),
+      data.frame(condition=obs2, roi=loop[k],roi_group=group.roi[k], measure='strength', value = graph.strength(group2.edges_g,vids=loop[k],  weights = group2.edges$weight)),
+      ## difference in hubness
+      data.frame(condition=obs1, roi=loop[k], roi_group=group.roi[k], measure='hub_score_difference', value = abs(hub_score(group1.edges_g)$vector[loop[k]] - hub_score(group2.edges_g)$vector[loop[k]])),
+      data.frame(condition=obs1, roi=loop[k], roi_group=group.roi[k], measure='hub_score_difference_BA', value = hub_score(group2.edges_g)$vector[loop[k]] - hub_score(group1.edges_g)$vector[loop[k]]),
+      data.frame(condition=obs1, roi=loop[k], roi_group=group.roi[k], measure='hub_score_difference_AB', value = hub_score(group1.edges_g)$vector[loop[k]] - hub_score(group2.edges_g)$vector[loop[k]]),
+      data.frame(condition=obs1, roi=loop[k], roi_group=group.roi[k], measure='directionOfChange', value = sign(hub_score(group2.edges_g)$vector[loop[k]] - hub_score(group1.edges_g)$vector[loop[k]]))))}
+
+    results_obs <- as.data.frame(rbindlist(obs_rows))
+write.csv(results_obs,paste0("outputs/",comp,"/",comp,type,"_results_obs.csv"))
+}}
+```
+
+Now permute the null matrices (n=10,000) and compare to observed values from previous step to test for significance:
+```{r, perm-values}
+knitr::opts_chunk$set(echo = TRUE, eval=FALSE)
+
+## Permutation Testing (from Amy's script "test-covariance-regional-properties")
+# ----------------------------------------------------------------------------------
+# step 5: record permuted values
+# ----------------------------------------------------------------------------------
+setwd(wd)
+CRSDuration_str <- c('con','wk1','wk2','wk3','wk4','wk5')
+
+njobs = 100
+nreps = 100
+
+## I've created a loop that will go through all the possible comparisons, starting here 
+compnum <- 0
+for (o1 in 1:((length(CRSDuration))-1)){
+  for (o2 in (o1+1):length(CRSDuration)){
+compnum <- compnum+1
+obs1 <- CRSDuration[o1]
+obs2 <- CRSDuration[o2]
+comp <- c(paste0("T",compnum,"M_",obs1,"_",obs2))
+
+## Define subsets for future t-tests
+ttest <- subset(data.m,data.m$CRSDuration==obs1 | data.m$CRSDuration==obs2)
+
+group1 <- subset(ttest,CRSDuration==obs1)
+group1 <- group1[,-c(1:2)]
+
+group2 <- subset(ttest,CRSDuration==obs2)
+group2 <- group2[,-c(1:2)]
+
+## I added the two commands below to create directories for outputs and outputs/comp (which is T1F in this instance) because that is needed to save the files.
+dir.create("outputs",showWarnings = FALSE)
+dir.create(paste0("outputs/",comp),showWarnings = FALSE)
+
+obs_rows = list()
+assign(paste0(CRSDuration_str[o1],".edges"),distinct(read.table(file=paste0("Males_dendro_",CRSDuration_str[o1],"_MERGED_edgeData.txt"), header = TRUE)))
+assign(paste0(CRSDuration_str[o2],".edges"),distinct(read.table(file=paste0("Males_dendro_",CRSDuration_str[o2],"_MERGED_edgeData.txt"), header = TRUE)))
+
+    group1.edges <- eval(as.name(paste0(CRSDuration_str[o1],".edges")))
+    group2.edges <- eval(as.name(paste0(CRSDuration_str[o2],".edges")))
+    group1.edges_g <- graph_from_data_frame(group1.edges,  directed = FALSE, vertices = NULL)
+    group2.edges_g <- graph_from_data_frame(group2.edges, directed = FALSE, vertices = NULL)
+    
+    
+## Loop to add group information to output for future analysis
+group.roi<- c()
+
+  for (k in 1:length(markers)){
+    if (markers[k] %in% syn==TRUE)
+    group.roi[k] <- 'syn'
+       else
+    
+    if(markers[k] %in% astro==TRUE)
+    group.roi[k] <- 'astro'
+      else
+    
+    if(markers[k] %in% gaba==TRUE)
+    group.roi[k] <- 'gaba'
+  }
+
+start_time <- Sys.time()
+perm_rows_full = list()
+real_perm=0
+for (n in 1:njobs){
+  perm_rows = list()
+    for (i in 1:nreps){
+      ## The below calculation just gives you the actual permutation numbers from the loop of njobs and nreps
+      #real_perm=njobs*(n-1)+i
+      real_perm=real_perm+1
+      #print(paste("Permutation", real_perm))     
+      perm_vector <- sample.int(nrow(ttest), size=nrow(group1), replace=FALSE)  
+      A <- ttest[perm_vector,]
+        A_corr <- cor(A[,3:length(A)])
+        A_corr[A_corr<0] <- 0
+        diag(A_corr) = 0 
+## Enable the below lines of code if you want to suppress/threshold your correlation matrix to fit a certain range of probabilities
+        #A_cutoff <- quantile(A_corr[lower.tri(A_corr)], probs=1-thresholds[j])
+        #A_corr[A_corr<A_cutoff] <- 0
+        A_g <- graph_from_adjacency_matrix(A_corr, mode="undirected", weighted=TRUE, diag=FALSE)
+## The number of values taken for B here is defined solely as the remaining rows after taking the number needed to make A. This only works if only the A and B groups are in ttest, which no extras, which SHOULD be the case. However, it's prone to error, if not.
+      B <- ttest[-perm_vector,]
+        B_corr <- cor(B[,3:length(B)])
+        B_corr[B_corr<0] <- 0
+        diag(B_corr) = 0 
+        #B_cutoff <- quantile(B_corr[lower.tri(B_corr)], probs=1-thresholds[j])
+        #B_corr[B_corr<B_cutoff] <- 0
+        B_g <- graph_from_adjacency_matrix(B_corr, mode="undirected", weighted=TRUE, diag=FALSE)
+     for (k in 1:length(markers)){
+        perm_rows = append(perm_rows, list(
+          
+## Calculate Regional Network Measures       
+      ## degree
+          data.frame(perm=paste0(real_perm), condition=perm1, arb.condition=obs1, roi=markers[k],roi_group=group.roi[k], measure='degree', value = degree(A_g)[markers[k]]),
+          data.frame(perm=paste0(real_perm), condition=perm2, arb.condition=obs2, roi=markers[k],roi_group=group.roi[k], measure='degree', value = degree(B_g)[markers[k]]),
+      ## degree rank
+          data.frame(perm=paste0(real_perm), condition=perm1, arb.condition=obs1, roi=markers[k],roi_group=group.roi[k], measure='degree_rank', value = sort(rank(-degree(A_g), ties.method="first"))[markers[k]]),
+          data.frame(perm=paste0(real_perm), condition=perm2, arb.condition=obs2, roi=markers[k],roi_group=group.roi[k], measure='degree_rank', value = sort(rank(-degree(B_g), ties.method="first"))[markers[k]]),
+      ## hubness (Kleinberg's Centrality Score)
+          data.frame(perm=paste0(real_perm), condition=perm1, arb.condition=obs1, roi=markers[k],roi_group=group.roi[k], measure='hub_score', value = hub_score(A_g)$vector[markers[k]]),
+          data.frame(perm=paste0(real_perm), condition=perm2, arb.condition=obs2, roi=markers[k],roi_group=group.roi[k], measure='hub_score', value = hub_score(B_g)$vector[markers[k]]),
+      ## strength
+          data.frame(perm=paste0(real_perm), condition=perm1, arb.condition=obs1, roi=markers[k],roi_group=group.roi[k], measure='strength', value = graph.strength(A_g,vids=markers[k])),
+          data.frame(perm=paste0(real_perm), condition=perm2, arb.condition=obs2, roi=markers[k],roi_group=group.roi[k], measure='strength', value = graph.strength(B_g,vids=markers[k])),
+      ## difference in hubness
+      data.frame(perm=paste0(real_perm), condition='AB', arb.condition=paste0(obs1,'+',obs2), roi=markers[k],roi_group=group.roi[k], measure='hub_score_difference', value = abs(hub_score(A_g)$vector[markers[k]] - hub_score(B_g)$vector[markers[k]])),
+      data.frame(perm=paste0(real_perm), condition='AB', arb.condition=paste0(obs1,'+',obs2), roi=markers[k],roi_group=group.roi[k], measure='hub_score_difference_BA', value = hub_score(B_g)$vector[markers[k]]- hub_score(A_g)$vector[markers[k]]),
+      data.frame(perm=paste0(real_perm), condition='AB', arb.condition=paste0(obs1,'+',obs2), roi=markers[k],roi_group=group.roi[k], measure='hub_score_difference_AB', value = hub_score(A_g)$vector[markers[k]] - hub_score(B_g)$vector[markers[k]]),
+      data.frame(perm=paste0(real_perm), condition='AB', arb.condition=paste0(obs1,'+',obs2), roi=markers[k],roi_group=group.roi[k], measure='directionOfChange', value = sign(hub_score(B_g)$vector[markers[k]]- hub_score(A_g)$vector[markers[k]]))))}
+
+    }
+  perm_rows_full<-append(perm_rows_full,perm_rows)
+  print(paste((i*n*100)/(njobs*nreps),"% Done"))  }
+
+  results_perm <- as.data.frame(rbindlist(perm_rows_full))
+write.csv(results_perm,paste0("outputs/",comp,"/",comp,type,"_results_perm.csv"))
+
+end_time <- Sys.time()
+total_time <- end_time - start_time
+
+print(paste("Time Elapsed for",comp,":", total_time)) 
+  }
+}
+```
+
+Now we want to look at the permuted data (null distribution) and compare it to the observed data in order to start statistical testing.
+
+```{r, import-obs-and-perm-data, include=TRUE}
+knitr::opts_chunk$set(echo = TRUE, warning=FALSE, results=FALSE)
+# ----------------------------------------------------------------------------------
+# step 6: view permuted and observed values
+# ----------------------------------------------------------------------------------
+wd<-"~/Desktop/Data/Thomas Data/R Data/Sexes/Males"
+setwd(wd)
+
+## Load observed data
+obs<-list()
+obs[[1]] <- read.csv("outputs/T1M_Cntrl_wk1/T1M_Cntrl_wk1regional_results_obs.csv")
+obs[[2]] <- read.csv("outputs/T2M_Cntrl_wk2/T2M_Cntrl_wk2regional_results_obs.csv")
+obs[[3]] <- read.csv("outputs/T3M_Cntrl_wk3/T3M_Cntrl_wk3regional_results_obs.csv")
+obs[[4]] <- read.csv("outputs/T4M_Cntrl_wk4/T4M_Cntrl_wk4regional_results_obs.csv")
+obs[[5]] <- read.csv("outputs/T5M_Cntrl_wk5/T5M_Cntrl_wk5regional_results_obs.csv")
+obs[[6]] <- read.csv("outputs/T6M_wk1_wk2/T6M_wk1_wk2regional_results_obs.csv")
+obs[[7]] <- read.csv("outputs/T7M_wk1_wk3/T7M_wk1_wk3regional_results_obs.csv")
+obs[[8]] <- read.csv("outputs/T8M_wk1_wk4/T8M_wk1_wk4regional_results_obs.csv")
+obs[[9]] <- read.csv("outputs/T9M_wk1_wk5/T9M_wk1_wk5regional_results_obs.csv")
+obs[[10]] <- read.csv("outputs/T10M_wk2_wk3/T10M_wk2_wk3regional_results_obs.csv")
+obs[[11]] <- read.csv("outputs/T11M_wk2_wk4/T11M_wk2_wk4regional_results_obs.csv")
+obs[[12]] <- read.csv("outputs/T12M_wk2_wk5/T12M_wk2_wk5regional_results_obs.csv")
+obs[[13]] <- read.csv("outputs/T13M_wk3_wk4/T13M_wk3_wk4regional_results_obs.csv")
+obs[[14]] <- read.csv("outputs/T14M_wk3_wk5/T14M_wk3_wk5regional_results_obs.csv")
+obs[[15]] <- read.csv("outputs/T15M_wk4_wk5/T15M_wk4_wk5regional_results_obs.csv")
+
+## Load permuted data
+perm<-list()
+perm[[1]] <- read.csv("outputs/T1M_Cntrl_wk1/T1M_Cntrl_wk1regional_results_perm.csv")
+perm[[2]] <- read.csv("outputs/T2M_Cntrl_wk2/T2M_Cntrl_wk2regional_results_perm.csv")
+perm[[3]] <- read.csv("outputs/T3M_Cntrl_wk3/T3M_Cntrl_wk3regional_results_perm.csv")
+perm[[4]] <- read.csv("outputs/T4M_Cntrl_wk4/T4M_Cntrl_wk4regional_results_perm.csv")
+perm[[5]] <- read.csv("outputs/T5M_Cntrl_wk5/T5M_Cntrl_wk5regional_results_perm.csv")
+perm[[6]] <- read.csv("outputs/T6M_wk1_wk2/T6M_wk1_wk2regional_results_perm.csv")
+perm[[7]] <- read.csv("outputs/T7M_wk1_wk3/T7M_wk1_wk3regional_results_perm.csv")
+perm[[8]] <- read.csv("outputs/T8M_wk1_wk4/T8M_wk1_wk4regional_results_perm.csv")
+perm[[9]] <- read.csv("outputs/T9M_wk1_wk5/T9M_wk1_wk5regional_results_perm.csv")
+perm[[10]] <- read.csv("outputs/T10M_wk2_wk3/T10M_wk2_wk3regional_results_perm.csv")
+perm[[11]] <- read.csv("outputs/T11M_wk2_wk4/T11M_wk2_wk4regional_results_perm.csv")
+perm[[12]] <- read.csv("outputs/T12M_wk2_wk5/T12M_wk2_wk5regional_results_perm.csv")
+perm[[13]] <- read.csv("outputs/T13M_wk3_wk4/T13M_wk3_wk4regional_results_perm.csv")
+perm[[14]] <- read.csv("outputs/T14M_wk3_wk5/T14M_wk3_wk5regional_results_perm.csv")
+perm[[15]] <- read.csv("outputs/T15M_wk4_wk5/T15M_wk4_wk5regional_results_perm.csv")
+
+obsVec1<-c('Cntrl','Cntrl','Cntrl','Cntrl','Cntrl','wk1','wk1','wk1','wk1','wk2','wk2','wk2','wk3','wk3','wk4')
+obsVec2<-c('wk1','wk2','wk3','wk4','wk5','wk2','wk3','wk4','wk5','wk3','wk4','wk5','wk4','wk5','wk5')
+
+```
+
+```{r, output, include=TRUE}
+knitr::opts_chunk$set(echo = TRUE, warning=FALSE, results=FALSE, fig.width = 6, fig.height = 6)
+# ----------------------------------------------------------------------------------
+# step 6: view permuted and observed values
+# ----------------------------------------------------------------------------------
+## Make histograms for permuted data and plot observed value on histogram (first we will do these marker by marker in order to get the permuted p values, and then we will sort the p values into groups and do a meta p analysis to get the p values for each CRS Duration and for each marker group)
+
+toGraphOrNotToGraph <- 0;
+
+## Function to get the mode of the permuted values
+getmode <- function(v) {
+   uniqv <- unique(v)
+   uniqv[which.max(tabulate(match(v, uniqv)))]
+}
+
+markerlist <- c("ZPv", "Zvip", "ZSst", "ZGad67", "ZGphn", "ZPsd95", "ZVGlut", "ZSyn1","ZGlt1", "ZGfap", "ZGs")
+grouplist <- c("gaba", "gaba","gaba","gaba", "syn","syn","syn","syn","astro","astro","astro")
+
+## Make dataframe for pvalues 
+perm.output.columns <- c("condition_A","condition_B","roi","roi_group","measure","obs","perm.mean","perm.median","perm.mode","pval","is.sig","obs.directionOfChange","perm.meanNotAbs","obs.notAbs")
+
+perm.output <- data.frame(matrix(nrow = 0, ncol = length(perm.output.columns)))
+colnames(perm.output) <- perm.output.columns
+
+## Loop to make all histograms and p values for each comparison and each marker of permuted data
+counter <- 0
+for (i in 1:length(perm)){
+  for(j in 1:length(markerlist)){
+    counter <- counter + 1
+  
+    perm.hubscore <- subset(perm[[i]], measure=="hub_score_difference" & roi == markerlist[j])
+    obs.hubscore <- subset(obs[[i]], measure=="hub_score_difference" & roi == markerlist[j])
+    perm.hubscore_A <- subset(perm[[i]], measure=="hub_score" & roi == markerlist[j] & condition=="A")
+    perm.hubscore_B <- subset(perm[[i]], measure=="hub_score" & roi == markerlist[j] & condition=="B")
+    perm.hubscore_both <- subset(perm[[i]], measure=="hub_score" & roi == markerlist[j])
+    obs.hubscore_A <- subset(obs[[i]], measure=="hub_score" & roi == markerlist[j] & condition==obsVec1[i])
+    obs.hubscore_B <- subset(obs[[i]], measure=="hub_score" & roi == markerlist[j] & condition==obsVec2[i])
+    obs.directionOfChange <- subset(obs[[i]], measure=="directionOfChange" & roi == markerlist[j])
+    perm.directionOfChange <- subset(perm[[i]], measure=="directionOfChange" & roi == markerlist[j])
+    perm.hubscore_difference_BA <- subset(perm[[i]], measure=="hub_score_difference_BA" & roi == markerlist[j])
+    obs.notAbs <- subset(obs[[i]], measure=="hub_score_difference_BA" & roi == markerlist[j])
+    
+    ## Calculate p values
+    perm.hubscore_A$sorted_value <- sort(perm.hubscore_A$value)
+    perm.hubscore_B$sorted_value <- sort(perm.hubscore_B$value)
+    perm.hubscore_both$sorted_value <- sort(perm.hubscore_both$value)
+    perm.hubscore$sorted_value <- sort(perm.hubscore$value)
+    pval <- 1 - (findInterval(obs.hubscore$value,perm.hubscore$sorted_value)/length(perm.hubscore$sorted_value))
+    
+    if(pval == 1){
+  pval.title <- paste('p>0.9999')
+} else if (pval==0){
+  pval.title <- paste('p<0.0001')
+} else {
+  pval.title <- paste('p=',pval)
+}
+    
+    if(pval <= 0.05){
+      is.sig <- 'yes'
+    } else {
+      is.sig <- 'no'
+    }
+  
+    
+    if (toGraphOrNotToGraph == 1){
+    
+  permhist <- ggplot(data = perm.hubscore, aes(x=value)) + geom_histogram(binwidth=0.01, color="red", fill="white") +
+        ggtitle(paste("Hub Score Difference:", last(unique(perm[[i]]$arb.condition)), "of", markerlist[j],',',pval.title)) + 
+  labs(x='|Difference in Hubscore|', y='Frequency') + scale_fill_discrete(name='Legend', labels=c('Observed value')) +
+    #geom_vline(data=perm.hubscore, aes(xintercept=mean(value), color="red"),
+             #linetype="dashed")
+    geom_vline(data=obs.hubscore, aes(xintercept=value), color='blue',
+             linetype="dashed", size=1) +
+    #geom_text(x = 0.85, y = 200, label = paste('p = ',pval),color=pval.color) + 
+  theme(plot.title = element_text(size=12, face="bold"), 
+        axis.title=element_text(face='bold',size=12),
+        panel.grid=element_blank(),
+        panel.background=element_blank(),
+        axis.line=element_line())
+
+  ggsave(paste0("./Male Plots/Hub Score Difference from:", last(unique(perm[[i]]$arb.condition)), "of", markerlist[[j]],".png"))
+  
+ ## Plots showing hubscore of A and B separately  
+  ## Graph each week comparison permuted values histogram separately
+  permhistSep <- ggplot(data = perm.hubscore_both, aes(x=value,color=condition)) +
+    geom_histogram(binwidth=0.01) +
+    #ggplot(data = perm.hubscore_B, aes(x=value)) + geom_histogram(binwidth=0.01, color="green", fill="white") +
+        ggtitle(paste("Hub Scores:", last(unique(perm[[i]]$arb.condition)), "of", markerlist[j],',',pval.title)) + 
+  labs(x='Hubscore', y='Frequency') + scale_fill_discrete(name='Legend', labels=c('Observed value')) +
+    #geom_vline(data=perm.hubscore, aes(xintercept=mean(value), color="red"),
+             #linetype="dashed")
+    geom_vline(data=obs.hubscore_A, aes(xintercept=value), color='blue',
+             linetype="dashed", size=1) +
+    geom_vline(data=obs.hubscore_B, aes(xintercept=value), color='green',
+             linetype="dotted", size=1) +
+    #geom_text(x = 0.85, y = 200, label = paste('p = ',pval),color=pval.color) + 
+  theme(plot.title = element_text(size=12, face="bold"), 
+        axis.title=element_text(face='bold',size=12),
+        panel.grid=element_blank(),
+        panel.background=element_blank(),
+        axis.line=element_line())
+
+  ggsave(paste0("./Male Plots/Hub Score Separates:", last(unique(perm[[i]]$arb.condition)), "of", markerlist[[j]],".png"))
+  
+    }
+    
+  
+  ## Add these outputs to the perm.output dataframe -- in the context of a list because then you can add it to a dataframe row by row
+  perm.output[nrow(perm.output) + 1,] = list(obsVec1[i],obsVec2[i],
+                                             markerlist[j],grouplist[j],
+                                             'hub_score_difference',
+                                             obs.hubscore$value, mean(perm.hubscore$value),                                                 median(perm.hubscore$value),                                                                   getmode(perm.hubscore$value), pval, is.sig,
+                                             obs.directionOfChange$value,
+                                             mean(perm.hubscore_difference_BA$value),
+                                        obs.notAbs$value
+                                             )
+  }
+}
+
+```
+
+```{r, meta-p, include=TRUE}
+knitr::opts_chunk$set(echo=TRUE, warning=FALSE, results=FALSE)
+
+## Meta p values for compartment analysis of marker groups 
+
+#Note: ensure that you have the above obs and perm files loaded, as well as the data.frame perm.output created already! It also requires markerlist and grouplist to be in the working environment
+
+#P-value meta analysis of module preservation results
+library(metap)
+options(stringsAsFactors = FALSE, digits=15)
+
+## Make dataframe for pvalues 
+metaP.output.columns <- c("condition_A","condition_B","roi_group","roi.vec","obs.vec","obs.avg","obs.std","perm.vec","perm.avg","perm.std","pval.vec","is.sig.vec","directionOfChange.vec","Fischer pval","Stouffer pval","Edgington pval","Fischer Output","Stouffer Output","Edgington Output","perm.meanNotAbs","obsNotAbs.avg")
+
+metaP.output <- data.frame(matrix(nrow = 0, ncol = length(metaP.output.columns)))
+colnames(metaP.output) <- metaP.output.columns
+
+## Loop to make all histograms and p values for each comparison and each marker of permuted data
+groups <- unique(grouplist)
+counter <- 0
+for (i in 1:length(perm)){
+  for(j in 1:length(groups)){
+    counter <- counter + 1
+    
+    metaP.data <- subset(perm.output, condition_A == obsVec1[i] & condition_B == obsVec2[i] & roi_group == groups[j])
+    temp.pvalAdjusted <- metaP.data$pval
+    temp.pvalAdjusted[temp.pvalAdjusted == 0] <- 0.0001
+    temp.pvalAdjusted[temp.pvalAdjusted == 1] <- 0.9999
+    metaP.fischer <- sumlog(temp.pvalAdjusted)
+    metaP.stouffer <- sumz(temp.pvalAdjusted)
+    metaP.edgington <- sump(temp.pvalAdjusted)
+    
+    metaP.output[nrow(metaP.output) + 1,] = 
+      list(obsVec1[i],obsVec2[i],groups[j], list(metaP.data$roi),list(metaP.data$obs),
+           mean(metaP.data$obs),sd(metaP.data$obs),
+           list(metaP.data$perm.mean),
+           mean(metaP.data$perm.mean),sd(metaP.data$perm.mean),list(temp.pvalAdjusted),
+           list(metaP.data$is.sig),list(metaP.data$directionOfChange),metaP.fischer$p,
+           metaP.stouffer$p,metaP.edgington$p,list(metaP.fischer),list(metaP.stouffer),
+           list(metaP.edgington),mean(metaP.data$perm.meanNotAbs),
+           mean(metaP.data$obs.notAbs))
+  }
+}
+```
+
+```{r,subset-range-permutations,include=TRUE}
+## Get permuted min and permuted max for each marker for each week for graphs (tests 1-15)
+## GABA compartment
+P1.gaba.hubscore <- subset(perm[[1]], measure=="hub_score_difference_BA" & roi_group=="gaba")
+P2.gaba.hubscore <- subset(perm[[2]], measure=="hub_score_difference_BA" & roi_group=="gaba")
+P3.gaba.hubscore <- subset(perm[[3]], measure=="hub_score_difference_BA" & roi_group=="gaba")
+P4.gaba.hubscore <- subset(perm[[4]], measure=="hub_score_difference_BA" & roi_group=="gaba")
+P5.gaba.hubscore <- subset(perm[[5]], measure=="hub_score_difference_BA" & roi_group=="gaba")
+P6.gaba.hubscore <- subset(perm[[6]], measure=="hub_score_difference_BA" & roi_group=="gaba")
+P7.gaba.hubscore <- subset(perm[[7]], measure=="hub_score_difference_BA" & roi_group=="gaba")
+P8.gaba.hubscore <- subset(perm[[8]], measure=="hub_score_difference_BA" & roi_group=="gaba")
+P9.gaba.hubscore <- subset(perm[[9]], measure=="hub_score_difference_BA" & roi_group=="gaba")
+P10.gaba.hubscore <- subset(perm[[10]], measure=="hub_score_difference_BA" & roi_group=="gaba")
+P11.gaba.hubscore <- subset(perm[[11]], measure=="hub_score_difference_BA" & roi_group=="gaba")
+P12.gaba.hubscore <- subset(perm[[12]], measure=="hub_score_difference_BA" & roi_group=="gaba")
+P13.gaba.hubscore <- subset(perm[[13]], measure=="hub_score_difference_BA" & roi_group=="gaba")
+P14.gaba.hubscore <- subset(perm[[14]], measure=="hub_score_difference_BA" & roi_group=="gaba")
+P15.gaba.hubscore <- subset(perm[[15]], measure=="hub_score_difference_BA" & roi_group=="gaba")
+
+P1.gaba.range <- range(P1.gaba.hubscore$value)
+P2.gaba.range <- range(P2.gaba.hubscore$value)
+P3.gaba.range <- range(P3.gaba.hubscore$value)
+P4.gaba.range <- range(P4.gaba.hubscore$value)
+P5.gaba.range <- range(P5.gaba.hubscore$value)
+P6.gaba.range <- range(P6.gaba.hubscore$value)
+P7.gaba.range <- range(P7.gaba.hubscore$value)
+P8.gaba.range <- range(P8.gaba.hubscore$value)
+P9.gaba.range <- range(P9.gaba.hubscore$value)
+P10.gaba.range <- range(P10.gaba.hubscore$value)
+P11.gaba.range <- range(P11.gaba.hubscore$value)
+P12.gaba.range <- range(P12.gaba.hubscore$value)
+P13.gaba.range <- range(P13.gaba.hubscore$value)
+P14.gaba.range <- range(P14.gaba.hubscore$value)
+P15.gaba.range <- range(P15.gaba.hubscore$value)
+
+## Synaptic compartment
+P1.syn.hubscore <- subset(perm[[1]], measure=="hub_score_difference_BA" & roi_group=="syn")
+P2.syn.hubscore <- subset(perm[[2]], measure=="hub_score_difference_BA" & roi_group=="syn")
+P3.syn.hubscore <- subset(perm[[3]], measure=="hub_score_difference_BA" & roi_group=="syn")
+P4.syn.hubscore <- subset(perm[[4]], measure=="hub_score_difference_BA" & roi_group=="syn")
+P5.syn.hubscore <- subset(perm[[5]], measure=="hub_score_difference_BA" & roi_group=="syn")
+P6.syn.hubscore <- subset(perm[[6]], measure=="hub_score_difference_BA" & roi_group=="syn")
+P7.syn.hubscore <- subset(perm[[7]], measure=="hub_score_difference_BA" & roi_group=="syn")
+P8.syn.hubscore <- subset(perm[[8]], measure=="hub_score_difference_BA" & roi_group=="syn")
+P9.syn.hubscore <- subset(perm[[9]], measure=="hub_score_difference_BA" & roi_group=="syn")
+P10.syn.hubscore <- subset(perm[[10]], measure=="hub_score_difference_BA" & roi_group=="syn")
+P11.syn.hubscore <- subset(perm[[11]], measure=="hub_score_difference_BA" & roi_group=="syn")
+P12.syn.hubscore <- subset(perm[[12]], measure=="hub_score_difference_BA" & roi_group=="syn")
+P13.syn.hubscore <- subset(perm[[13]], measure=="hub_score_difference_BA" & roi_group=="syn")
+P14.syn.hubscore <- subset(perm[[14]], measure=="hub_score_difference_BA" & roi_group=="syn")
+P15.syn.hubscore <- subset(perm[[15]], measure=="hub_score_difference_BA" & roi_group=="syn")
+
+P1.syn.range <- range(P1.syn.hubscore$value)
+P2.syn.range <- range(P2.syn.hubscore$value)
+P3.syn.range <- range(P3.syn.hubscore$value)
+P4.syn.range <- range(P4.syn.hubscore$value)
+P5.syn.range <- range(P5.syn.hubscore$value)
+P6.syn.range <- range(P6.syn.hubscore$value)
+P7.syn.range <- range(P7.syn.hubscore$value)
+P8.syn.range <- range(P8.syn.hubscore$value)
+P9.syn.range <- range(P9.syn.hubscore$value)
+P10.syn.range <- range(P10.syn.hubscore$value)
+P11.syn.range <- range(P11.syn.hubscore$value)
+P12.syn.range <- range(P12.syn.hubscore$value)
+P13.syn.range <- range(P13.syn.hubscore$value)
+P14.syn.range <- range(P14.syn.hubscore$value)
+P15.syn.range <- range(P15.syn.hubscore$value)
+
+## Astroglial compartment
+P1.astro.hubscore <- subset(perm[[1]], measure=="hub_score_difference_BA" & roi_group=="astro")
+P2.astro.hubscore <- subset(perm[[2]], measure=="hub_score_difference_BA" & roi_group=="astro")
+P3.astro.hubscore <- subset(perm[[3]], measure=="hub_score_difference_BA" & roi_group=="astro")
+P4.astro.hubscore <- subset(perm[[4]], measure=="hub_score_difference_BA" & roi_group=="astro")
+P5.astro.hubscore <- subset(perm[[5]], measure=="hub_score_difference_BA" & roi_group=="astro")
+P6.astro.hubscore <- subset(perm[[6]], measure=="hub_score_difference_BA" & roi_group=="astro")
+P7.astro.hubscore <- subset(perm[[7]], measure=="hub_score_difference_BA" & roi_group=="astro")
+P8.astro.hubscore <- subset(perm[[8]], measure=="hub_score_difference_BA" & roi_group=="astro")
+P9.astro.hubscore <- subset(perm[[9]], measure=="hub_score_difference_BA" & roi_group=="astro")
+P10.astro.hubscore <- subset(perm[[10]], measure=="hub_score_difference_BA" & roi_group=="astro")
+P11.astro.hubscore <- subset(perm[[11]], measure=="hub_score_difference_BA" & roi_group=="astro")
+P12.astro.hubscore <- subset(perm[[12]], measure=="hub_score_difference_BA" & roi_group=="astro")
+P13.astro.hubscore <- subset(perm[[13]], measure=="hub_score_difference_BA" & roi_group=="astro")
+P14.astro.hubscore <- subset(perm[[14]], measure=="hub_score_difference_BA" & roi_group=="astro")
+P15.astro.hubscore <- subset(perm[[15]], measure=="hub_score_difference_BA" & roi_group=="astro")
+
+P1.astro.range <- range(P1.astro.hubscore$value)
+P2.astro.range <- range(P2.astro.hubscore$value)
+P3.astro.range <- range(P3.astro.hubscore$value)
+P4.astro.range <- range(P4.astro.hubscore$value)
+P5.astro.range <- range(P5.astro.hubscore$value)
+P6.astro.range <- range(P6.astro.hubscore$value)
+P7.astro.range <- range(P7.astro.hubscore$value)
+P8.astro.range <- range(P8.astro.hubscore$value)
+P9.astro.range <- range(P9.astro.hubscore$value)
+P10.astro.range <- range(P10.astro.hubscore$value)
+P11.astro.range <- range(P11.astro.hubscore$value)
+P12.astro.range <- range(P12.astro.hubscore$value)
+P13.astro.range <- range(P13.astro.hubscore$value)
+P14.astro.range <- range(P14.astro.hubscore$value)
+P15.astro.range <- range(P15.astro.hubscore$value)
+
+##----------------------------------------------------------------------------------------
+## Observed data subsetting for graphs
+##----------------------------------------------------------------------------------------
+## Subset meta p table for just observed data for graph
+obs.hubscore <- select(metaP.output,condition_A,condition_B,roi_group,obsNotAbs.avg)
+
+## GABA compartment
+obs.gaba.hubscore <- filter(obs.hubscore,roi_group == "gaba")
+obs.gaba.graph <- subset(obs.gaba.hubscore,condition_A=="Cntrl")
+obs.gaba.graph$arb.condition <- c("Cntrl+wk1","Cntrl+wk2","Cntrl+wk3","Cntrl+wk4","Cntrl+wk5")
+
+## Synaptic compartment
+obs.syn.hubscore <- filter(obs.hubscore,roi_group == "syn")
+obs.syn.graph <- subset(obs.syn.hubscore,condition_A=="Cntrl")
+obs.syn.graph$arb.condition <- c("Cntrl+wk1","Cntrl+wk2","Cntrl+wk3","Cntrl+wk4","Cntrl+wk5")
+
+## Astroglial compartment
+obs.astro.hubscore <- filter(obs.hubscore,roi_group == "astro")
+obs.astro.graph <- subset(obs.astro.hubscore,condition_A=="Cntrl")
+obs.astro.graph$arb.condition <- c("Cntrl+wk1","Cntrl+wk2","Cntrl+wk3","Cntrl+wk4","Cntrl+wk5")
+
+```
+
+```{r gaba-violins, fig.height=6, fig.width=6, message=TRUE, warning=TRUE, paged.print=TRUE, include=TRUE}
+knitr::opts_chunk$set(echo = TRUE) 
+
+## Subset permuted data for plots -- Gaba P1-P5 
+v.gaba <- rbind(P1.gaba.hubscore,P2.gaba.hubscore,P3.gaba.hubscore,P4.gaba.hubscore,P5.gaba.hubscore)
+#View(v.gaba)
+border.colours1 <- c("midnightblue","midnightblue","midnightblue","midnightblue")
+
+## gaba violin plots comparisons 1-5
+violin.gaba <- ggplot(data=v.gaba, aes(x=arb.condition,y=value,color=v.gaba$roi,fill=v.gaba$arb.condition)) + scale_fill_brewer(type="Seq",palette = "Blues",guide="none")+scale_color_manual(values=border.colours1) + geom_violin(scale="width", width=0.8,position = position_dodge(width = 0.7)) + theme_classic()
+
+## Observed Means
+violin.gaba + annotate(geom="point", shape=21, x = 1, y = obs.gaba.graph$obsNotAbs.avg[1], colour = "black", fill="blue", size = 4) + annotate(geom="point",shape=21, x = 2, y = obs.gaba.graph$obsNotAbs.avg[2], colour = "black",fill="blue", size = 4) + annotate(geom="point",shape=21, x = 3, y = obs.gaba.graph$obsNotAbs.avg[3], colour = "black", fill="blue",size = 4) + annotate(geom="point",shape=21, x = 4, y = obs.gaba.graph$obsNotAbs.avg[4], colour = "black",fill="blue", size = 4) + annotate(geom="point", shape=21,x = 5, y = obs.gaba.graph$obsNotAbs.avg[5], colour = "black",fill="blue", size = 4) +
+
+## Line between obs mean points
+annotate(geom="segment",color="blue", x=1, xend=2, y=obs.gaba.graph$obsNotAbs.avg[1], yend=obs.gaba.graph$obsNotAbs.avg[2]) +
+annotate(geom="segment",color="blue", x=2, xend =3, y=obs.gaba.graph$obsNotAbs.avg[2],yend=obs.gaba.graph$obsNotAbs.avg[3]) +
+annotate(geom="segment",color="blue", x=3,xend=4, y=obs.gaba.graph$obsNotAbs.avg[3],yend=obs.gaba.graph$obsNotAbs.avg[4]) +
+annotate(geom="segment",color="blue", x=4,xend=5, y=obs.gaba.graph$obsNotAbs.avg[4],yend=obs.gaba.graph$obsNotAbs.avg[5]) + 
+  
+## Individual marker values
+annotate(geom="point",x=0.735, y = subset(obs[[1]],measure=="hub_score_difference_BA" & roi == "ZPv")$value, colour = "black",shape=15,size=3) +
+annotate(geom="point",x=0.918, y = subset(obs[[1]],measure=="hub_score_difference_BA" & roi == "Zvip")$value, colour = "black",shape=16,size=3) +
+annotate(geom="point",x=1.09, y = subset(obs[[1]],measure=="hub_score_difference_BA" & roi == "ZSst")$value, colour = "black",shape=17,size=3) +
+annotate(geom="point",x=1.265, y = subset(obs[[1]],measure=="hub_score_difference_BA" & roi == "ZGad67")$value, colour = "black",shape=18,size=3.75) +
+##---------------------------------------------------------------------------------------------------------------------
+annotate(geom="point",x=1.74, y = subset(obs[[2]],measure=="hub_score_difference_BA" & roi == "ZPv")$value, colour = "black",shape=15,size=3) +
+annotate(geom="point",x=1.91, y = subset(obs[[2]],measure=="hub_score_difference_BA" & roi == "Zvip")$value, colour = "black",shape=16,size=3) +
+annotate(geom="point",x=2.085, y = subset(obs[[2]],measure=="hub_score_difference_BA" & roi == "ZSst")$value, colour = "black",shape=17,size=3) +
+annotate(geom="point",x=2.26, y = subset(obs[[2]],measure=="hub_score_difference_BA" & roi == "ZGad67")$value, colour = "black",shape=18,size=3.75) +
+##---------------------------------------------------------------------------------------------------------------------
+annotate(geom="point",x=2.74, y = subset(obs[[3]],measure=="hub_score_difference_BA" & roi == "ZPv")$value, colour = "black",shape=15,size=3) +
+annotate(geom="point",x=2.91, y = subset(obs[[3]],measure=="hub_score_difference_BA" & roi == "Zvip")$value, colour = "black",shape=16,size=3) +
+annotate(geom="point",x=3.085, y = subset(obs[[3]],measure=="hub_score_difference_BA" & roi == "ZSst")$value, colour = "black",shape=17,size=3) +
+annotate(geom="point",x=3.257, y = subset(obs[[3]],measure=="hub_score_difference_BA" & roi == "ZGad67")$value, colour = "black",shape=18,size=3.75) +
+##---------------------------------------------------------------------------------------------------------------------
+annotate(geom="point",x=3.74, y = subset(obs[[4]],measure=="hub_score_difference_BA" & roi == "ZPv")$value, colour = "black",shape=15,size=3) +
+annotate(geom="point",x=3.92, y = subset(obs[[4]],measure=="hub_score_difference_BA" & roi == "Zvip")$value, colour = "black",shape=16,size=3) +
+annotate(geom="point",x=4.084, y = subset(obs[[4]],measure=="hub_score_difference_BA" & roi == "ZSst")$value, colour = "black",shape=17,size=3) +
+annotate(geom="point",x=4.257, y = subset(obs[[4]],measure=="hub_score_difference_BA" & roi == "ZGad67")$value, colour = "black",shape=18,size=3.75) +
+##---------------------------------------------------------------------------------------------------------------------
+annotate(geom="point",x=4.74, y = subset(obs[[5]],measure=="hub_score_difference_BA" & roi == "ZPv")$value, colour = "black",shape=15,size=3) +
+annotate(geom="point",x=4.916, y = subset(obs[[5]],measure=="hub_score_difference_BA" & roi == "Zvip")$value, colour = "black",shape=16,size=3) +
+annotate(geom="point",x=5.085, y = subset(obs[[5]],measure=="hub_score_difference_BA" & roi == "ZSst")$value, colour = "black",shape=17,size=3) +
+annotate(geom="point",x=5.26, y = subset(obs[[5]],measure=="hub_score_difference_BA" & roi == "ZGad67")$value, colour = "black",shape=18,size=3.75)
+
+ggsave("~/Desktop/Males-gaba-violin.eps", width=525, height=324, dpi=72, units="px")
+```
+
+```{r syn-violins, fig.height=6, fig.width=6, message=TRUE, warning=TRUE, paged.print=TRUE, include=TRUE}
+knitr::opts_chunk$set(echo = TRUE)
+
+## Subset permuted data for plots -- syn P1-P5 
+v.syn <- rbind(P1.syn.hubscore,P2.syn.hubscore,P3.syn.hubscore,P4.syn.hubscore,P5.syn.hubscore)
+#View(v.syn)
+border.colours2 <- c("firebrick4","firebrick4","firebrick4","firebrick4")
+
+## syn violin plots comparisons 1-5
+violin.syn <- ggplot(data=v.syn, aes(x=arb.condition,y=value,color=v.syn$roi,fill=v.syn$arb.condition)) + scale_fill_brewer(type="Seq",palette = "Oranges",guide="none") + scale_color_manual(values=border.colours2) + geom_violin(scale="width",width=0.8,position = position_dodge(width = 0.7)) + theme_classic()
+
+## Observed Means
+violin.syn + annotate(geom="point", shape=21, x = 1, y = obs.syn.graph$obsNotAbs.avg[1], colour = "black", fill="red", size = 4) + annotate(geom="point",shape=21, x = 2, y = obs.syn.graph$obsNotAbs.avg[2], colour = "black",fill="red", size = 4) + annotate(geom="point",shape=21, x = 3, y = obs.syn.graph$obsNotAbs.avg[3], colour = "black", fill="red",size = 4) + annotate(geom="point",shape=21, x = 4, y = obs.syn.graph$obsNotAbs.avg[4], colour = "black",fill="red", size = 4) + annotate(geom="point", shape=21,x = 5, y = obs.syn.graph$obsNotAbs.avg[5], colour = "black",fill="red", size = 4) +
+
+## Line between obs mean points
+annotate(geom="segment",color="red",x=1, xend=2, y=obs.syn.graph$obsNotAbs.avg[1], yend=obs.syn.graph$obsNotAbs.avg[2]) +
+annotate(geom="segment",color="red",x=2, xend =3, y=obs.syn.graph$obsNotAbs.avg[2],yend=obs.syn.graph$obsNotAbs.avg[3]) +
+annotate(geom="segment",color="red",x=3,xend=4, y=obs.syn.graph$obsNotAbs.avg[3],yend=obs.syn.graph$obsNotAbs.avg[4]) +
+annotate(geom="segment",color="red",x=4,xend=5, y=obs.syn.graph$obsNotAbs.avg[4],yend=obs.syn.graph$obsNotAbs.avg[5]) +  
+  
+## Individual marker values
+annotate(geom="point",x=0.74, y = subset(obs[[1]],measure=="hub_score_difference_BA" & roi == "ZGphn")$value, colour = "black",shape=15,size=3) +
+annotate(geom="point",x=0.913, y = subset(obs[[1]],measure=="hub_score_difference_BA" & roi == "ZPsd95")$value, colour = "black",shape=16,size=3) +
+annotate(geom="point",x=1.07, y = subset(obs[[1]],measure=="hub_score_difference_BA" & roi == "ZVGlut")$value, colour = "black",shape=17,size=3) +
+annotate(geom="point",x=1.265, y = subset(obs[[1]],measure=="hub_score_difference_BA" & roi == "ZSyn1")$value, colour = "black",shape=18,size=3.75) +
+##---------------------------------------------------------------------------------------------------------------------
+annotate(geom="point",x=1.74, y = subset(obs[[2]],measure=="hub_score_difference_BA" & roi == "ZGphn")$value, colour = "black",shape=15,size=3) +
+annotate(geom="point",x=1.91, y = subset(obs[[2]],measure=="hub_score_difference_BA" & roi == "ZPsd95")$value, colour = "black",shape=16,size=3) +
+annotate(geom="point",x=2.085, y = subset(obs[[2]],measure=="hub_score_difference_BA" & roi == "ZVGlut")$value, colour = "black",shape=17,size=3) +
+annotate(geom="point",x=2.25, y = subset(obs[[2]],measure=="hub_score_difference_BA" & roi == "ZSyn1")$value, colour = "black",shape=18,size=3.75) +
+##---------------------------------------------------------------------------------------------------------------------
+annotate(geom="point",x=2.74, y = subset(obs[[3]],measure=="hub_score_difference_BA" & roi == "ZGphn")$value, colour = "black",shape=15,size=3) +
+annotate(geom="point",x=2.91, y = subset(obs[[3]],measure=="hub_score_difference_BA" & roi == "ZPsd95")$value, colour = "black",shape=16,size=3) +
+annotate(geom="point",x=3.085, y = subset(obs[[3]],measure=="hub_score_difference_BA" & roi == "ZVGlut")$value, colour = "black",shape=17,size=3) +
+annotate(geom="point",x=3.257, y = subset(obs[[3]],measure=="hub_score_difference_BA" & roi == "ZSyn1")$value, colour = "black",shape=18,size=3.75) +
+##---------------------------------------------------------------------------------------------------------------------
+annotate(geom="point",x=3.74, y = subset(obs[[4]],measure=="hub_score_difference_BA" & roi == "ZGphn")$value, colour = "black",shape=15,size=3) +
+annotate(geom="point",x=3.92, y = subset(obs[[4]],measure=="hub_score_difference_BA" & roi == "ZPsd95")$value, colour = "black",shape=16,size=3) +
+annotate(geom="point",x=4.084, y = subset(obs[[4]],measure=="hub_score_difference_BA" & roi == "ZVGlut")$value, colour = "black",shape=17,size=3) +
+annotate(geom="point",x=4.257, y = subset(obs[[4]],measure=="hub_score_difference_BA" & roi == "ZSyn1")$value, colour = "black",shape=18,size=3.75) +
+##---------------------------------------------------------------------------------------------------------------------
+annotate(geom="point",x=4.74, y = subset(obs[[5]],measure=="hub_score_difference_BA" & roi == "ZGphn")$value, colour = "black",shape=15,size=3) +
+annotate(geom="point",x=4.916, y = subset(obs[[5]],measure=="hub_score_difference_BA" & roi == "ZPsd95")$value, colour = "black",shape=16,size=3) +
+annotate(geom="point",x=5.085, y = subset(obs[[5]],measure=="hub_score_difference_BA" & roi == "ZVGlut")$value, colour = "black",shape=17,size=3) +
+annotate(geom="point",x=5.26, y = subset(obs[[5]],measure=="hub_score_difference_BA" & roi == "ZSyn1")$value, colour = "black",shape=18,size=3.75)
+
+ggsave("~/Desktop/Males-syn-violin.eps", width=525, height=324, dpi=72, units="px")
+```
+
+```{r astro-violins, fig.height=6, fig.width=6, message=TRUE, warning=TRUE, paged.print=TRUE, include=TRUE}
+knitr::opts_chunk$set(echo = TRUE)
+
+## Subset permuted data for plots -- astro P1-P5 
+v.astro <- rbind(P1.astro.hubscore,P2.astro.hubscore,P3.astro.hubscore,P4.astro.hubscore,P5.astro.hubscore)
+#View(v.astro)
+
+border.colours3 <-c("darkgreen","darkgreen","darkgreen")
+  
+## astro violin plots comparisons 1-5
+violin.astro <- ggplot(data=v.astro, aes(x=arb.condition,y=value,color=v.astro$roi,fill=v.astro$arb.condition)) + scale_fill_brewer(type="Seq",palette = "Greens",guide="none") + scale_color_manual(values = border.colours3) + geom_violin(size=0.5, width=0.8, scale = "width", position = position_dodge(width = 0.9)) + theme_classic()
+
+## Observed Means
+violin.astro + annotate(geom="point", shape=21, x = 1, y = obs.astro.graph$obsNotAbs.avg[1], colour = "black", fill="chartreuse", size = 4) + annotate(geom="point",shape=21, x = 2, y = obs.astro.graph$obsNotAbs.avg[2], colour = "black",fill="chartreuse", size = 4) + annotate(geom="point",shape=21, x = 3, y = obs.astro.graph$obsNotAbs.avg[3], colour = "black", fill="chartreuse",size = 4) + annotate(geom="point",shape=21, x = 4, y = obs.astro.graph$obsNotAbs.avg[4], colour = "black",fill="chartreuse", size = 4) + annotate(geom="point", shape=21,x = 5, y = obs.astro.graph$obsNotAbs.avg[5], colour = "black",fill="chartreuse", size = 4) +
+
+## Line between obs mean points
+annotate(geom="segment",color="chartreuse",x=1, xend=2, y=obs.astro.graph$obsNotAbs.avg[1], yend=obs.astro.graph$obsNotAbs.avg[2]) +
+annotate(geom="segment",color="chartreuse",x=2, xend =3, y=obs.astro.graph$obsNotAbs.avg[2],yend=obs.astro.graph$obsNotAbs.avg[3]) +
+annotate(geom="segment",color="chartreuse",x=3,xend=4, y=obs.astro.graph$obsNotAbs.avg[3],yend=obs.astro.graph$obsNotAbs.avg[4]) +
+annotate(geom="segment",color="chartreuse",x=4,xend=5, y=obs.astro.graph$obsNotAbs.avg[4],yend=obs.astro.graph$obsNotAbs.avg[5]) +  
+  
+## Individual marker values
+annotate(geom="point",x=0.703, y = subset(obs[[1]],measure=="hub_score_difference_BA" & roi == "ZGlt1")$value, colour = "black",shape=15,size=3) +
+annotate(geom="point",x=0.999, y = subset(obs[[1]],measure=="hub_score_difference_BA" & roi == "ZGfap")$value, colour = "black",shape=16,size=3) +
+annotate(geom="point",x=1.3, y = subset(obs[[1]],measure=="hub_score_difference_BA" & roi == "ZGs")$value, colour = "black",shape=17,size=3) +
+
+##---------------------------------------------------------------------------------------------------------------------
+annotate(geom="point",x=1.7, y = subset(obs[[2]],measure=="hub_score_difference_BA" & roi == "ZGlt1")$value, colour = "black",shape=15,size=3) +
+annotate(geom="point",x=2.0, y = subset(obs[[2]],measure=="hub_score_difference_BA" & roi == "ZGfap")$value, colour = "black",shape=16,size=3) +
+annotate(geom="point",x=2.3, y = subset(obs[[2]],measure=="hub_score_difference_BA" & roi == "ZGs")$value, colour = "black",shape=17,size=3) +
+
+##---------------------------------------------------------------------------------------------------------------------
+annotate(geom="point",x=2.7, y = subset(obs[[3]],measure=="hub_score_difference_BA" & roi == "ZGlt1")$value, colour = "black",shape=15,size=3) +
+annotate(geom="point",x=3.0, y = subset(obs[[3]],measure=="hub_score_difference_BA" & roi == "ZGfap")$value, colour = "black",shape=16,size=3) +
+annotate(geom="point",x=3.3, y = subset(obs[[3]],measure=="hub_score_difference_BA" & roi == "ZGs")$value, colour = "black",shape=17,size=3) +
+
+##---------------------------------------------------------------------------------------------------------------------
+annotate(geom="point",x=3.70, y = subset(obs[[4]],measure=="hub_score_difference_BA" & roi == "ZGlt1")$value, colour = "black",shape=15,size=3) +
+annotate(geom="point",x=4.0, y = subset(obs[[4]],measure=="hub_score_difference_BA" & roi == "ZGfap")$value, colour = "black",shape=16,size=3) +
+annotate(geom="point",x=4.295, y = subset(obs[[4]],measure=="hub_score_difference_BA" & roi == "ZGs")$value, colour = "black",shape=17,size=3) +
+
+##---------------------------------------------------------------------------------------------------------------------
+annotate(geom="point",x=4.7, y = subset(obs[[5]],measure=="hub_score_difference_BA" & roi == "ZGlt1")$value, colour = "black",shape=15,size=3) +
+annotate(geom="point",x=5.0, y = subset(obs[[5]],measure=="hub_score_difference_BA" & roi == "ZGfap")$value, colour = "black",shape=16,size=3) +
+annotate(geom="point",x=5.3, y = subset(obs[[5]],measure=="hub_score_difference_BA" & roi == "ZGs")$value, colour = "black",shape=17,size=3) 
+
+ggsave("~/Desktop/Males-astro-violin.eps", width=525, height=324, dpi=72, units="px")
+
+
+```
